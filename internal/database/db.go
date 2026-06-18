@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -104,11 +105,12 @@ func GetAuditLog(conn *pgx.Conn) error {
 	defer rows.Close()
 
 	for rows.Next() {
-		var performedAt, action, secretName string
+		var performedAt time.Time
+		var action, secretName string
 		if err := rows.Scan(&performedAt, &action, &secretName); err != nil {
 			return err
 		}
-		fmt.Printf("%s  %-10s  %s\n", performedAt, action, secretName)
+		fmt.Printf("%s  %-10s  %s\n", performedAt.Format("2006-01-02 15:04:05"), action, secretName)
 	}
 	return nil
 }
