@@ -59,6 +59,34 @@ func GetSecret(conn *pgx.Conn, name string) ([]byte, error) {
 	return value, err
 }
 
+// Secret is a single stored secret with its encrypted value.
+type Secret struct {
+	Name  string
+	Value []byte
+}
+
+// GetAllSecrets returns every secret (name + encrypted value) in one query,
+// avoiding an N+1 round trip when exporting.
+func GetAllSecrets(conn *pgx.Conn) ([]Secret, error) {
+	rows, err := conn.Query(context.Background(),
+		"SELECT name, value FROM secrets ORDER BY name",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var secrets []Secret
+	for rows.Next() {
+		var s Secret
+		if err := rows.Scan(&s.Name, &s.Value); err != nil {
+			return nil, err
+		}
+		secrets = append(secrets, s)
+	}
+	return secrets, rows.Err()
+}
+
 func ListSecrets(conn *pgx.Conn) ([]string, error) {
 	rows, err := conn.Query(context.Background(),
 		"SELECT name FROM secrets ORDER BY name",
@@ -79,12 +107,17 @@ func ListSecrets(conn *pgx.Conn) ([]string, error) {
 	return names, nil
 }
 
-func DeleteSecret(conn *pgx.Conn, name string) error {
-	_, err := conn.Exec(context.Background(),
+// DeleteSecret removes a secret and returns the number of rows deleted, so the
+// caller can distinguish a real delete from a no-op on a missing key.
+func DeleteSecret(conn *pgx.Conn, name string) (int64, error) {
+	tag, err := conn.Exec(context.Background(),
 		"DELETE FROM secrets WHERE name = $1",
 		name,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 func LogAction(conn *pgx.Conn, action, secretName string) error {

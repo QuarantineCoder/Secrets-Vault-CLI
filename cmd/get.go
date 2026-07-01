@@ -1,60 +1,50 @@
 package cmd
 
-  import (
-        "fmt"
-        "os"
+import (
+	"errors"
+	"fmt"
 
-        "github.com/spf13/cobra"
-        "golang.org/x/term"
-        "secrets-vault-cli/internal/crypto"
-        "secrets-vault-cli/internal/database"
-  )
+	"github.com/jackc/pgx/v5"
+	"github.com/spf13/cobra"
+	"secrets-vault-cli/internal/crypto"
+	"secrets-vault-cli/internal/database"
+)
 
-  var getCmd = &cobra.Command{
-        Use:   "get [key]",
-        Short: "Retrieve and decrypt a secret",
-        Args:  cobra.ExactArgs(1),
-        RunE: func(cmd *cobra.Command, args []string) error {
-                name := args[0]
+var getCmd = &cobra.Command{
+	Use:   "get [key]",
+	Short: "Retrieve and decrypt a secret",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		name := args[0]
 
-                fmt.Print("Enter master password: ")
-                password, err := term.ReadPassword(int(os.Stdin.Fd()))
-                fmt.Println()
-                if err != nil {
-                        return err
-                }
+		conn, key, err := authenticate(cmd)
+		if err != nil {
+			return err
+		}
+		defer conn.Close(cmd.Context())
 
-                conn, err := database.Connect()
-                if err != nil {
-                        return err
-                }
-                defer conn.Close(cmd.Context())
+		encrypted, err := database.GetSecret(conn, name)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("secret '%s' not found", name)
+			}
+			return err
+		}
 
-                salt, fingerprint, err := database.GetMeta(conn)
-                if err != nil {
-                        return fmt.Errorf("vault not initialized — run 'vault init' first")
-                }
+		plaintext, err := crypto.Decrypt(key, encrypted)
+		if err != nil {
+			return err
+		}
 
-                key := crypto.DeriveKey(string(password), salt)
-                if crypto.Fingerprint(key) != fingerprint {
-                        return fmt.Errorf("wrong password")
-                }
+		if err := database.LogAction(conn, "get", name); err != nil {
+			return err
+		}
 
-                encrypted, err := database.GetSecret(conn, name)
-                if err != nil {
-                        return fmt.Errorf("secret '%s' not found", name)
-                }
+		fmt.Println(string(plaintext))
+		return nil
+	},
+}
 
-                plaintext, err := crypto.Decrypt(key, encrypted)
-                if err != nil {
-                        return err
-                }
-
-                fmt.Println(string(plaintext))
-                return nil
-        },
-  }
-
-  func init() {
-        rootCmd.AddCommand(getCmd)
-  }
+func init() {
+	rootCmd.AddCommand(getCmd)
+}

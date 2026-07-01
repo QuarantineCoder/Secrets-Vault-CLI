@@ -1,14 +1,15 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
-
 	"os"
-	"secrets-vault-cli/internal/crypto"
-	"secrets-vault-cli/internal/database"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+	"secrets-vault-cli/internal/crypto"
+	"secrets-vault-cli/internal/database"
 )
 
 var initCmd = &cobra.Command{
@@ -32,12 +33,23 @@ var initCmd = &cobra.Command{
 			return err
 		}
 
+		// Refuse to re-initialize: a second meta row would leave existing
+		// secrets undecryptable (they were encrypted under the first salt).
+		if _, _, err := database.GetMeta(conn); err == nil {
+			return fmt.Errorf("vault already initialized")
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+
 		salt, err := crypto.NewSalt()
 		if err != nil {
 			return err
 		}
 
 		key := crypto.DeriveKey(string(password), salt)
+		for i := range password {
+			password[i] = 0
+		}
 		fingerprint := crypto.Fingerprint(key)
 
 		if err := database.SaveMeta(conn, salt, fingerprint); err != nil {
